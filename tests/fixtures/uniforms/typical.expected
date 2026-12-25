@@ -1,0 +1,4 @@
+SSDO_Power	float	1.5
+I_Ice	bool	false
+Mode	int	2
+Radius	float	2.0
