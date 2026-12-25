@@ -9,6 +9,10 @@
 # runtime values (`source` annotation), defaults that are not plain literals,
 # and names declared several times with different defaults.
 #
+# With `-v all=1` the names left out although they have a default are printed,
+# too, with an empty VALUE. A config key of such a name would change them, so
+# the caller needs them to detect conflicts between shaders.
+#
 # The input lines are first split into tokens, dropping comments and
 # preprocessor directives; END then parses the declarations. #if conditions are
 # not evaluated and macros are not expanded.
@@ -169,19 +173,20 @@ function same_value(a, b) {
     return to_number(a) == to_number(b)
 }
 
-# Remember a declaration; an empty value means that the default is unknown.
+# Remember a declaration. The value is "?" if the default is unknown and empty
+# if there is none.
 function record(name, type, value) {
     if (!(name in values)) {
         names[++nnames] = name
         types[name] = type
         values[name] = value
     } else if (!same_value(values[name], value)) {
-        values[name] = ""
+        values[name] = "?"
     }
 }
 
 # Parse the declaration whose `uniform` keyword is just before the cursor.
-function parse_uniform(    type, name, runtime, value) {
+function parse_uniform(    type, name, runtime, has_default, value) {
     while (tok[p] ~ /^(uniform|extern|static|const|volatile|precise)$/)
         p++
     type = tok[p++]
@@ -194,9 +199,12 @@ function parse_uniform(    type, name, runtime, value) {
         while (tok[p] == "<")
             if (skip_annotation())
                 runtime = 1
-        value = tok[p] == "=" ? parse_initializer(type) : ""
+        has_default = tok[p] == "="
+        value = has_default ? parse_initializer(type) : ""
         if (runtime || type !~ /^(float|int|uint|bool)$/)
             value = ""
+        if (value == "" && has_default)
+            value = "?"
         record(name, type, value)
     } while (tok[p++] == ",")
 }
@@ -217,7 +225,12 @@ END {
         if (tok[p++] == "uniform" && tok[p - 2] !~ /^[(,]$/)
             parse_uniform()
 
-    for (i = 1; i <= nnames; i++)
-        if (values[names[i]] != "")
-            printf "%s\t%s\t%s\n", names[i], types[names[i]], values[names[i]]
+    for (i = 1; i <= nnames; i++) {
+        value = values[names[i]]
+        if (value == "?" && all)
+            value = ""
+        else if (value == "" || value == "?")
+            continue
+        printf "%s\t%s\t%s\n", names[i], types[names[i]], value
+    }
 }

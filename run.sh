@@ -186,7 +186,7 @@ is_vkbasalt_option() {
 print_conf() {
 	local file name key type value reason output
 	local -a effects=()
-	local -A params=() is_effect=() in_head=() first=() conflict=() seen
+	local -A params=() is_effect=() in_head=() first=() conflict=() unlisted=() seen
 
 	output="$(head_keys)"
 	while read -r key; do
@@ -203,12 +203,16 @@ print_conf() {
 		fi
 		effects+=("$name")
 		is_effect[$name]=1
-		output="$(awk -f "$PARSER" "$file")"
+		output="$(awk -v all=1 -f "$PARSER" "$file")"
 		while IFS=$'\t' read -r key type value; do
 			[[ -n $key ]] || continue
 			# Shaders are untrusted: nothing else may get into the config.
-			if [[ ! $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ || ! $value =~ ^[A-Za-z0-9_.+-]+$ ]]; then
+			if [[ ! $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ || ! $value =~ ^[A-Za-z0-9_.+-]*$ ]]; then
 				warn "$name.fx: ignoring unusable parameter ${key@Q} = ${value@Q}"
+				continue
+			fi
+			if [[ -z $value ]]; then # vector or other default that cannot be listed
+				unlisted[$key]=1
 				continue
 			fi
 			params[$name]+="$key $value"$'\n'
@@ -230,7 +234,8 @@ print_conf() {
 		# parameter therefore applies to every effect that has one of this name. It is
 		# commented out below if setting it would do harm, that is if its name
 		#   - is also the name of an effect (it would replace the path of the effect),
-		#   - has different defaults in different shaders, or
+		#   - has different defaults in different shaders, or is a vector or
+		#     has a computed default in one of them, or
 		#   - is an option of vkBasalt itself or is set above.
 		# The effects then use their own defaults. You can uncomment such a parameter
 		# (except the name of an effect), but only once, as it applies to all of them.
@@ -254,6 +259,8 @@ print_conf() {
 				reason="already set above"
 			elif [[ -n ${conflict[$key]:-} ]]; then
 				reason="default differs between shaders"
+			elif [[ -n ${unlisted[$key]:-} ]]; then
+				reason="vector or computed default in another shader"
 			fi
 			printf '%s%s = %s%s\n' "${reason:+#}" "$key" "$value" "${reason:+ # $reason}"
 		done <<<"${params[$name]:-}"

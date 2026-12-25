@@ -47,7 +47,7 @@ Alternatively, copy it to `~/.config/vkBasalt/vkBasalt.conf`; then `ENABLE_VKBAS
 
 - The config contains absolute paths into `build/`, so keep that directory even if you copy the config. Run `run.sh` again after moving it.
 - Every run regenerates `build/vkBasalt.conf`. Put personal defaults such as `effects` into `vkBasalt.conf.default.head`, or work on a copy.
-- If a key is set more than once, vkBasalt uses the last one. An active shader parameter in the generated part therefore overrides the same key in the head; change those in a copy.
+- A key set in `vkBasalt.conf.default.head` takes precedence: shader parameters of the same name are commented out in the generated part.
 - vkBasalt does not support every ReShade shader, see its [FAQ](https://github.com/DadSchoorse/vkBasalt#does-every-reshade-shader-work).
 
 ## Configuring sources
@@ -69,7 +69,7 @@ If several sources contain a file with the same name, the source listed first wi
 
 vkBasalt has a single global namespace for config keys ([background](https://github.com/DadSchoorse/vkBasalt/pull/46#issuecomment-570783537)). This has two consequences for the generated config:
 
-- Parameters whose name collides with an effect, or that have different defaults in several shaders, are written commented out. Uncommenting one sets it for every shader that has a parameter with that name.
+- Parameters whose name collides with an effect, that have different defaults in several shaders, or that are a vector or computed in another shader, are written commented out. Uncommenting one sets it for every shader that has a parameter with that name.
 - Vector parameters (`float2`, `float3`, `float4`) are left out, because vkBasalt would set all components to the same value. The shaders use their built-in defaults instead.
 
 ## Security

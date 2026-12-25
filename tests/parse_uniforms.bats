@@ -245,3 +245,17 @@ FX
     printf 'uniform' >"$SHADER"
     expect
 }
+
+@test "all=1 also prints names with an unknown default" {
+    cat >"$SHADER" <<'FX'
+uniform float A = 1.0;         uniform float2 B = float2(1.0, 2.0);
+uniform float C = SOME_MACRO;  uniform float D;
+uniform float E < source = "timer"; >;
+uniform float F = 1.0;         uniform float F = 2.0;
+FX
+    for interpreter in "${AWKS[@]}"; do
+        run "$interpreter" -v all=1 -f "$PARSER" "$SHADER"
+        [ "$status" -eq 0 ]
+        [ "$output" = $'A\tfloat\t1.0\nB\tfloat2\t\nC\tfloat\t\nF\tfloat\t' ]
+    done
+}

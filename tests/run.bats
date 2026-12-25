@@ -350,7 +350,7 @@ assert_old_build() {
 	[ "$status" -eq 0 ]
 	has_line 'Ok = -1.5e-3'
 	no_match 'Bad|id'
-	[ "$(grep -c 'unusable parameter' <<<"$stderr")" -eq 3 ]
+	[ "$(grep -c 'unusable parameter' <<<"$stderr")" -eq 2 ]
 }
 
 @test "a parameter named like an effect is commented out" {
@@ -372,6 +372,18 @@ assert_old_build() {
 	[ "$(grep -c '^#Kind = 1 #' "$CONF")" -eq 2 ]
 	no_match '^(Contrast|Kind)'
 	[ "$(grep -cx 'Same = 0.5' "$CONF")" -eq 2 ]
+}
+
+@test "a parameter that is a vector or computed in another shader is commented out" {
+	add_file repo Shaders/A.fx "$(uniform Vec 0.5; uniform Macro 0.5; uniform Runtime 0.5)"
+	add_file repo Shaders/B.fx "$(uniform Vec 'float2(1, 2)' float2; uniform Macro SOME_MACRO)
+uniform float Runtime < source = \"timer\"; >;"
+	sources https://example.test/repo
+	build
+	has_line '#Vec = 0.5 # vector or computed default in another shader'
+	has_line '#Macro = 0.5 # vector or computed default in another shader'
+	has_line 'Runtime = 0.5'
+	[ "$(grep -c 'Vec\|Macro' "$CONF")" -eq 2 ]
 }
 
 @test "a parameter set in the head or known to vkBasalt is commented out" {
