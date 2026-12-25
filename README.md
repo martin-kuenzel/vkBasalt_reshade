@@ -92,3 +92,14 @@ bats tests
 ```
 
 CI runs both on pull requests and on pushes to `develop` and `main`.
+
+## Decisions
+
+Deliberately left as they are for now:
+
+- **Shader sources are not pinned.** `sources_reshade.conf` follows the latest upstream versions, so updates arrive without maintenance. The price is that builds are not reproducible and new upstream code is used unreviewed. To change this, add a commit SHA to each source (see [Configuring sources](#configuring-sources)).
+- **`main` has no branch protection.** CI reports failures but does not block merges. To change this, require the `test` status check for `main` in the GitHub repository settings.
+
+## License
+
+[GNU General Public License v3.0](LICENSE). The downloaded shaders are not part of this repository and have their own licenses.
