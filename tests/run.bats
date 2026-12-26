@@ -14,6 +14,8 @@ setup() {
 	PROJECT="$BATS_TEST_TMPDIR/my project"
 	CONF="$PROJECT/build/vkBasalt.conf"
 	MERGED="$PROJECT/build/shaders/Merged"
+	BLACKLIST="$PROJECT/build/blacklist.txt"
+	BIN="$BATS_TEST_TMPDIR/tools"
 
 	mkdir -p "$REPOS" "$PROJECT/build"
 	cp -r "$root/run.sh" "$root/lib" "$PROJECT/"
@@ -26,7 +28,60 @@ setup() {
 	git config --global user.name test
 	git config --global user.email test@example.test
 	git config --global init.defaultBranch main
+
+	# No test may find a real vkbasalt-shader-check.
+	export HOME="$BATS_TEST_TMPDIR/home"
+	export VKBASALT_SHADER_CHECK="$BIN/fake-check"
+	export FAKE="$BATS_TEST_TMPDIR/fake"
+	mkdir -p "$HOME" "$BIN" "$FAKE"
+	fake_checker 'result "$@"'
 }
+
+# fake_checker COMMANDS: replaces the checker. "result FILE..." prints the usual
+# output: a shader fails if $FAKE/NAME exists, which contains the reason, or if it
+# includes a file that does not exist.
+fake_checker() {
+	cat >"$BIN/fake-check" <<-'EOF'
+		#!/bin/bash
+		result() {
+			local file name missing
+			for file in "$@"; do
+				name="${file##*/}"
+				name="${name%.fx}"
+				missing="$(sed -n 's/^#include "\(.*\)"$/\1/p' "$file")"
+				if [[ -e $FAKE/$name ]]; then
+					printf '%s\tfailed\t%s\n' "$file" "$(<"$FAKE/$name")"
+				elif [[ -n $missing && ! -e ${file%/*}/$missing ]]; then
+					printf '%s\tfailed\tmissing include %s\n' "$file" "$missing"
+				else
+					printf '%s\tok\t\n' "$file"
+				fi
+			done
+		}
+		echo run >>"$FAKE.log"
+		[[ $1 == --include-path && -d $2 && $3 == --texture-path && -d $4 ]] || exit 2
+		shift 4
+		(($#)) || exit 2
+	EOF
+	printf '%s\n' "$1" >>"$BIN/fake-check"
+	chmod +x "$BIN/fake-check"
+}
+
+# fails NAME [REASON], works NAME: sets the result of the fake checker.
+fails() { printf '%s' "${2-does not compile}" >"$FAKE/$1"; }
+works() { rm "$FAKE/$1"; }
+
+# shaders NAME...: one repository with these shaders as only source.
+shaders() {
+	local name
+	for name in "$@"; do add_file repo "Shaders/$name.fx" "$(uniform "p$name" 1)"; done
+	sources https://example.test/repo
+}
+
+user_blacklist() { printf "$1" >"$PROJECT/shaders_blacklist.conf"; }
+
+# The entries of blacklist.txt without its header.
+blacklisted() { grep -v '^#' "$BLACKLIST"; }
 
 # add_file REPO PATH [CONTENT]: commits a file, creates the repository if needed.
 add_file() {
@@ -59,9 +114,12 @@ old_build() {
 	sources https://example.test/good
 	"$PROJECT/run.sh"
 	cp "$CONF" "$BATS_TEST_TMPDIR/old.conf"
+	echo $'Before\told' >>"$BLACKLIST"
+	cp "$BLACKLIST" "$BATS_TEST_TMPDIR/old.txt"
 }
 assert_old_build() {
 	cmp "$CONF" "$BATS_TEST_TMPDIR/old.conf"
+	cmp "$BLACKLIST" "$BATS_TEST_TMPDIR/old.txt"
 	grep -q Foo "$MERGED/Shaders/Old.fx"
 	no_staging
 }
@@ -340,6 +398,7 @@ assert_old_build() {
 	no_match 'Bad|a"b|a:b|a=b|a#b'
 	[ "$(grep -c '^reshadeIncludePath' "$CONF")" -eq 1 ]
 	[ "$(grep -c '^effects' "$CONF")" -eq 1 ]
+	[ "$(names "$MERGED/Shaders")" = 'My Effect.fx ' ]
 }
 
 @test "unusable output of the parser does not get into the config" {
@@ -396,13 +455,287 @@ uniform float Runtime < source = \"timer\"; >;"
 		NoValue =
 	EOF
 	add_file repo Shaders/A.fx "$(for name in InHead Spaced Commented NoValue \
-		dlsSharpness casSharpness fxaaQualitySubpix smaaThreshold debandRange cascade enableOnLaunch; do uniform $name 0.1; done)"
+		dlsSharpness casSharpness fxaaQualitySubpix smaaThreshold debandRange cascade enableOnLaunch \
+		disabledEffects overlayKey overlayBlockInput; do uniform $name 0.1; done)"
 	sources https://example.test/repo
 	build
 	has_line '#InHead = 0.1 # already set above'
 	has_line '#Spaced = 0.1 # already set above'
-	for name in dlsSharpness casSharpness fxaaQualitySubpix smaaThreshold debandRange enableOnLaunch; do
+	for name in dlsSharpness casSharpness fxaaQualitySubpix smaaThreshold debandRange enableOnLaunch \
+		disabledEffects overlayKey overlayBlockInput; do
 		has_line "#$name = 0.1 # option of vkBasalt"
 	done
 	for name in Commented NoValue cascade; do has_line "$name = 0.1"; done
+}
+
+@test "check: all shaders work" {
+	shaders A B
+	build
+	[ "$status" -eq 0 ]
+	[ -z "$stderr" ]
+	[[ $output == *"checking 2 shaders"*"checked 2 shaders: 2 work, 0 blacklisted"*"blacklist: $BLACKLIST" ]]
+	[ -z "$(blacklisted)" ]
+	no_match 'Blacklisted'
+	[ "$(wc -l <"$FAKE.log")" -eq 1 ]
+}
+
+@test "check: a failing shader is blacklisted and comes back when it works" {
+	shaders A 'My Effect' Z
+	fails A 'crashed while being rendered (signal 11)'
+	fails 'My Effect'
+	build
+	[ "$status" -eq 0 ]
+	[ -z "$stderr" ]
+	[[ $output == *$'checked 3 shaders: 1 work, 2 blacklisted\n  A: crashed while being rendered (signal 11)\n  My Effect: does not compile\nblacklist: '* ]]
+	[ "$(names "$MERGED/Shaders")" = 'Z.fx ' ]
+	[ "$(blacklisted)" = $'A\tcrashed while being rendered (signal 11)\nMy Effect\tdoes not compile' ]
+	has_line '# Blacklisted, not available:'
+	has_line '#   A: crashed while being rendered (signal 11)'
+	no_match '^A|pA|^"My'
+	no_staging
+
+	works A
+	fails Z
+	build
+	[ "$status" -eq 0 ]
+	[[ $output == *$'\nnewly blacklisted: Z\nworks again: A\n'* ]]
+	[ "$(names "$MERGED/Shaders")" = 'A.fx ' ]
+
+	build
+	[[ $output != *"newly blacklisted"* ]]
+	[[ $output != *"works again"* ]]
+}
+
+@test "check: blacklisted shaders that are gone from the sources are not reported" {
+	shaders A B
+	fails A
+	build
+	git -C "$REPOS/repo" rm -q Shaders/A.fx
+	git -C "$REPOS/repo" commit -qm remove
+	build
+	[ "$status" -eq 0 ]
+	[ -z "$(blacklisted)" ]
+	[[ $output != *again* ]]
+}
+
+@test "check: the output is the same for every run" {
+	shaders A B C
+	for name in C A; do fails $name; done
+	build
+	cp "$BLACKLIST" "$BATS_TEST_TMPDIR/list"
+	cp "$CONF" "$BATS_TEST_TMPDIR/conf"
+	build
+	cmp "$BLACKLIST" "$BATS_TEST_TMPDIR/list"
+	cmp "$CONF" "$BATS_TEST_TMPDIR/conf"
+}
+
+@test "check: the reason does not contain the staging directory" {
+	shaders A B
+	fake_checker 'for f in "$@"; do printf "%s\tfailed\t%s(1): error in %s\n" "$f" "$f" "$(realpath "$f")"; break; done; shift; result "$@"'
+	build
+	[ "$status" -eq 0 ]
+	[ "$(blacklisted)" = $'A\tA.fx(1): error in shaders/repo/Shaders/A.fx' ]
+}
+
+@test "check: reasons cannot inject config lines or terminal escapes" {
+	shaders A B C
+	fails A $'x\r\e[31m\e]0;title\a\tbad\xc2\x9b31m = "1" #'
+	fails B ''
+	fake_checker 'echo -e "note \e[31m" >&2; result "$@"'
+	build
+	[ "$status" -eq 0 ]
+	[[ $stderr == 'fake-check: note [31m' ]]
+	[ "$(blacklisted)" = $'A\tx[31m]0;titlebad31m = "1" #\nB\tunknown reason' ]
+	has_line '#   A: x[31m]0;titlebad31m = "1" #'
+	[[ $output != *[$'\e\a\r']* ]]
+	[ -z "$(LC_ALL=C grep -P '[^\n\t -~]' "$CONF" "$BLACKLIST")" ]
+
+	fails A "$(printf 'x%.0s' {1..5000})"
+	build
+	[ "$(blacklisted | head -n 1 | wc -c)" -eq 303 ]
+}
+
+@test "check: without a checker everything is used and there is a warning" {
+	shaders A B
+	fails A
+	build
+	VKBASALT_SHADER_CHECK='' build
+	[ "$status" -eq 0 ]
+	[[ $stderr == *"NOT checked"*"https://github.com/martin-kuenzel/vkBasalt"* ]]
+	[[ $output == *"the shaders were not checked"*"no longer blacklisted, but not known to work: A"* ]]
+	[ "$(names "$MERGED/Shaders")" = 'A.fx B.fx ' ]
+	VKBASALT_SHADER_CHECK="$BIN/missing" build
+	[ "$status" -eq 0 ]
+	[[ $stderr == *"NOT checked"*"$BIN/missing"* ]]
+}
+
+@test "check: the checker is found in PATH and in ~/.local/bin" {
+	shaders A B
+	fails A
+	unset VKBASALT_SHADER_CHECK
+	mkdir -p "$HOME/.local/bin"
+	mv "$BIN/fake-check" "$HOME/.local/bin/vkbasalt-shader-check"
+	build
+	[[ $output == *"1 blacklisted"* ]]
+	mv "$HOME/.local/bin/vkbasalt-shader-check" "$BIN/"
+	PATH="$BIN:$PATH" build
+	[[ $output == *"1 blacklisted"* ]]
+	build
+	[[ $stderr == *"NOT checked"* ]]
+}
+
+@test "check: the result of a failed check is not used" {
+	shaders A B C
+	fails A
+	for commands in 'result "$@"; exit 1' 'exit 2' 'kill -9 $$' 'result "$1" "$2"' 'result "$@" x' \
+		'result "$2" "$1" "$3"' 'result "$@"; echo' 'result "$@" | tr "\t" " "' 'result "$@" | head -c -1' \
+		'result "$@" | sed s/ok/okay/' 'echo; result "$@"' ':'; do
+		fake_checker "$commands"
+		build
+		echo "$commands: $status $stderr"
+		[ "$status" -eq 0 ]
+		[[ $stderr == *"the check of the shaders"*"NOT checked"* ]]
+		[[ $output == *"the shaders were not checked"* ]]
+		[ "$(names "$MERGED/Shaders")" = 'A.fx B.fx C.fx ' ]
+		[ -z "$(blacklisted)" ]
+	done
+}
+
+@test "check: shaders that include a blacklisted one are checked again" {
+	shaders Base Other
+	add_file repo Shaders/User.fx '#include "Base.fx"'
+	add_file repo Shaders/User2.fx '#include "User.fx"'
+	build
+	[ "$(names "$MERGED/Shaders")" = 'Base.fx Other.fx User.fx User2.fx ' ]
+	fails Base
+	build
+	[ "$status" -eq 0 ]
+	[ "$(names "$MERGED/Shaders")" = 'Other.fx ' ]
+	[[ $output == *"checking again"*": Base"*"checking again"*": User"*"checked 4 shaders: 1 work, 3 blacklisted"* ]]
+	[ "$(blacklisted)" = $'Base\tdoes not compile\nUser\tmissing include Base.fx\nUser2\tmissing include User.fx' ]
+
+	user_blacklist '!Base'
+	build
+	[ "$(names "$MERGED/Shaders")" = 'Base.fx Other.fx User.fx User2.fx ' ]
+}
+
+@test "check: the first result is used if the second check fails" {
+	shaders Base Other
+	add_file repo Shaders/User.fx '#include "Base.fx"'
+	fails Base
+	fake_checker '(($(wc -l <"$FAKE.log") == 1)) || exit 1; result "$@"'
+	build
+	[ "$status" -eq 0 ]
+	[[ $stderr == *"using the first result"*Base* ]]
+	[ "$(names "$MERGED/Shaders")" = 'Other.fx User.fx ' ]
+}
+
+@test "check: the old build survives if all shaders are blacklisted" {
+	old_build
+	fails Old
+	build
+	[ "$status" -eq 1 ]
+	[[ $stderr == *"Old: does not compile"*"all shaders are blacklisted"* ]]
+	assert_old_build
+	user_blacklist Old
+	build --no-check
+	[ "$status" -eq 1 ]
+	assert_old_build
+}
+
+@test "check: a failed swap of a first build leaves nothing behind" {
+	shaders A
+	cat >"$BIN/mv" <<-'EOF'
+		#!/bin/bash
+		[[ ${!#} != */vkBasalt.conf ]] || exit 1
+		exec /usr/bin/env PATH="${PATH#*:}" mv "$@"
+	EOF
+	chmod +x "$BIN/mv"
+	PATH="$BIN:$PATH" build
+	[ "$status" -eq 1 ]
+	[ -z "$(ls -A "$PROJECT/build")" ]
+}
+
+@test "check: a failing source still leads to exit code 3" {
+	shaders A B
+	fails A
+	sources https://example.test/repo https://example.test/missing
+	build
+	[ "$status" -eq 3 ]
+	[ "$(names "$MERGED/Shaders")" = 'B.fx ' ]
+}
+
+@test "--no-check runs no check, but uses shaders_blacklist.conf" {
+	shaders A B C
+	add_file repo Shaders/D.fx '#include "A.fx"'
+	fails B
+	user_blacklist 'A'
+	build --no-check
+	[ "$status" -eq 0 ]
+	[ ! -e "$FAKE.log" ]
+	[ "$(names "$MERGED/Shaders")" = 'B.fx C.fx D.fx ' ]
+	[ "$(blacklisted)" = $'A\tlisted in shaders_blacklist.conf' ]
+	[[ $output == *$'the shaders were not checked, 1 blacklisted by shaders_blacklist.conf\n  A: listed in'* ]]
+	[[ $stderr == *"A is blacklisted, but other shaders may include it"* ]]
+}
+
+@test "shaders_blacklist.conf: reasons, spaces, comments, CRLF, no final newline" {
+	shaders A B 'My Effect' D E F
+	user_blacklist '# B\r\n\r\n  \n  # B\nA\r\n  My Effect \t # too # slow\r\nD.fx # \e[31mred\nE\n!E\nF'
+	build
+	[ "$status" -eq 0 ]
+	[ -z "$stderr" ]
+	[ "$(blacklisted)" = $'A\tlisted in shaders_blacklist.conf\nD\t[31mred\nF\tlisted in shaders_blacklist.conf\nMy Effect\ttoo # slow' ]
+	[ "$(names "$MERGED/Shaders")" = 'B.fx E.fx ' ]
+	[[ $output == *"checked 2 shaders: 2 work, 0 blacklisted, 4 blacklisted by shaders_blacklist.conf"* ]]
+}
+
+@test "shaders_blacklist.conf: !Name keeps a failing shader, but tells about it" {
+	shaders A B
+	fails A
+	user_blacklist '! A # I like it\n'
+	build
+	[ "$status" -eq 0 ]
+	[[ $output == *$'checked 2 shaders: 1 work, 0 blacklisted, 1 kept although not working\n  A (kept): does not compile\n'* ]]
+	[ "$(names "$MERGED/Shaders")" = 'A.fx B.fx ' ]
+	has_line "A = \"$MERGED/Shaders/A.fx\""
+	[ -z "$(blacklisted)" ]
+}
+
+@test "shaders_blacklist.conf: unknown and invalid names are warnings" {
+	shaders A
+	user_blacklist 'Nope\n!Nada\n../A\n!\na[$(touch pwned)]\n\e[31m\neffects\n'
+	cd "$BATS_TEST_TMPDIR"
+	build
+	[ "$status" -eq 0 ]
+	[[ $stderr == *"there is no shader 'Nada'"*"there is no shader 'Nope'"* ]]
+	[ "$(grep -c 'ignoring invalid name' <<<"$stderr")" -eq 5 ]
+	[[ $stderr != *$'\e'* ]]
+	[ ! -e pwned ]
+	[ "$(names "$MERGED/Shaders")" = 'A.fx ' ]
+}
+
+@test "the shipped shaders_blacklist.conf has no active entries" {
+	cp "$BATS_TEST_DIRNAME/../shaders_blacklist.conf" "$PROJECT/"
+	shaders A Flair
+	build
+	[ "$status" -eq 0 ]
+	[ -z "$stderr" ]
+	[ -z "$(blacklisted)" ]
+}
+
+@test "a blacklisted shader that the head file uses is a warning" {
+	shaders A B C 'My Effect' cas Own
+	for name in A B 'My Effect' cas Own; do fails "$name"; done
+	cat >"$PROJECT/vkBasalt.conf.default.head" <<-'EOF'
+		effects = B
+		effects = "cas:My Effect" : A:C:Own # B
+		disabledEffects = A
+		Own = /my/Own.fx
+	EOF
+	build
+	[ "$status" -eq 0 ]
+	[ "$(wc -l <<<"$stderr")" -eq 3 ]
+	[[ $stderr == *'My Effect is in "effects" of vkBasalt.conf.default.head, but is blacklisted'* ]]
+	[[ $stderr == *'A is in "effects"'*'A is in "disabledEffects"'* ]]
 }
