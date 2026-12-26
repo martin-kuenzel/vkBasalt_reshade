@@ -1,4 +1,6 @@
 #!/usr/bin/env bats
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Tests for lib/parse_uniforms.awk, run against every installed awk variant.
 
 setup() {

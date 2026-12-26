@@ -1,4 +1,6 @@
 #!/usr/bin/env bats
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Offline tests for run.sh. The https:// URLs of the sources are redirected to
 # local git repositories by a git config made for the test.
 

@@ -102,4 +102,4 @@ Deliberately left as they are for now:
 
 ## License
 
-[GNU General Public License v3.0](LICENSE). The downloaded shaders are not part of this repository and have their own licenses.
+GNU General Public License, version 3 or (at your option) any later version (SPDX: `GPL-3.0-or-later`), see [LICENSE](LICENSE). The downloaded shaders are not part of this repository and have their own licenses.
