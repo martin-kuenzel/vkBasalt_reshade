@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Fetches the ReShade shader repositories listed in sources_reshade.conf, merges
 # them into build/shaders/Merged and generates build/vkBasalt.conf.
 

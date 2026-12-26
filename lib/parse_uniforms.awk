@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Extract the default values of scalar uniforms from a ReShade FX shader.
 #
 # Usage:  awk -f lib/parse_uniforms.awk FILE.fx
