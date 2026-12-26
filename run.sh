@@ -9,6 +9,7 @@ PARSER="$SCRIPT_DIR/lib/parse_uniforms.awk"
 BUILD_DIR="$SCRIPT_DIR/build"
 SHADERS_DIR="$BUILD_DIR/shaders"
 CONF_FILE="$BUILD_DIR/vkBasalt.conf"
+SOURCES_LOG="$BUILD_DIR/sources.log"
 STAGING="" # temporary directory inside BUILD_DIR, set by main
 
 # Filled by read_sources; the three arrays share their indices.
@@ -291,6 +292,21 @@ install_build() {
 	mv -fT -- "$STAGING/vkBasalt.conf" "$CONF_FILE"
 }
 
+# Appends the commits of the installed build to SOURCES_LOG, in the format of
+# SOURCES_FILE. Never overwrites: the last good state may be an older one.
+# Called in a condition like fetch_source. Written at once, to not leave half a
+# block behind if a commit cannot be read.
+log_sources() {
+	local i sha block
+	block="# $(date -u '+%Y-%m-%d %H:%M:%S') UTC" || return
+	((${#SOURCE_DIRS[@]} == ${#SOURCE_URLS[@]})) || block+=", incomplete: some sources could not be fetched"
+	for i in "${!SOURCE_DIRS[@]}"; do
+		sha="$(git -C "$SHADERS_DIR/${SOURCE_DIRS[i]}" rev-parse HEAD)" || return
+		block+=$'\n'"${SOURCE_URLS[i]} $sha"
+	done
+	printf '%s\n' "$block" >>"$SOURCES_LOG"
+}
+
 main() {
 	set -euo pipefail
 	export LC_ALL=C # deterministic order and ASCII-only character ranges
@@ -312,6 +328,10 @@ main() {
 	export GIT_ALLOW_PROTOCOL="${GIT_ALLOW_PROTOCOL:-https}"
 	# Never ask for credentials, neither in the terminal nor in a dialog.
 	export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true
+	# Give up on a transfer that is stalled (below 1 byte/s) for 60 seconds. A slow
+	# one goes on. Does not cover a hang while the TLS connection is being set up.
+	export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}"
+	export GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
 
 	check_requirements
 	read_sources
@@ -329,6 +349,8 @@ main() {
 	install_build
 
 	log "created $CONF_FILE"
+	# The new build is in place and usable, so this is not an error.
+	log_sources || warn "could not record the commits of this build in $SOURCES_LOG"
 	if ((${#SOURCE_DIRS[@]} < ${#SOURCE_URLS[@]})); then
 		warn "the build is incomplete, some sources could not be fetched"
 		return 3

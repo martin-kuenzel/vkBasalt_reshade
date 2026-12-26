@@ -57,9 +57,11 @@ old_build() {
 	sources https://example.test/good
 	"$PROJECT/run.sh"
 	cp "$CONF" "$BATS_TEST_TMPDIR/old.conf"
+	cp "$PROJECT/build/sources.log" "$BATS_TEST_TMPDIR/old.log"
 }
 assert_old_build() {
 	cmp "$CONF" "$BATS_TEST_TMPDIR/old.conf"
+	cmp "$PROJECT/build/sources.log" "$BATS_TEST_TMPDIR/old.log"
 	grep -q Foo "$MERGED/Shaders/Old.fx"
 	no_staging
 }
@@ -240,6 +242,42 @@ assert_old_build() {
 	[[ $stderr == *"could not fetch https://example.test/good (nosuchref)"* ]]
 	[ "$(ls "$MERGED/Shaders")" = New.fx ]
 	[ "$(names "$PROJECT/build/shaders")" = 'Merged new ' ]
+	no_staging
+	run tail -n +3 "$PROJECT/build/sources.log" # after the block of old_build
+	[ "${#lines[@]}" -eq 2 ]
+	[[ ${lines[0]} == '# '*incomplete* ]]
+	[ "${lines[1]}" = "https://example.test/new $(git -C "$REPOS/new" rev-parse HEAD)" ]
+}
+
+@test "sources.log grows and an older block restores that state" {
+	local log="$PROJECT/build/sources.log"
+	add_file one Shaders/One.fx
+	add_file two Shaders/Two.fx
+	sources https://example.test/two 'https://example.test/one main'
+	build
+	[ "$status" -eq 0 ]
+	cp "$log" "$BATS_TEST_TMPDIR/first"
+	[ "$(wc -l <"$log")" -eq 3 ]
+	add_file one Shaders/New.fx
+	build
+	[ -e "$MERGED/Shaders/New.fx" ]
+	[ "$(wc -l <"$log")" -eq 6 ]
+	head -n 3 "$log" | cmp - "$BATS_TEST_TMPDIR/first"
+	cp "$BATS_TEST_TMPDIR/first" "$PROJECT/sources_reshade.conf"
+	build
+	[ "$status" -eq 0 ]
+	[ "$(names "$MERGED/Shaders")" = 'One.fx Two.fx ' ]
+	[ "$(tail -n 2 "$log")" = "$(tail -n 2 "$BATS_TEST_TMPDIR/first")" ]
+}
+
+@test "a sources.log that cannot be written is only a warning" {
+	add_file repo Shaders/A.fx
+	sources https://example.test/repo
+	mkdir "$PROJECT/build/sources.log"
+	build
+	[ "$status" -eq 0 ]
+	[[ $stderr == *"warning: could not record"* ]]
+	[ -e "$MERGED/Shaders/A.fx" ]
 	no_staging
 }
 
