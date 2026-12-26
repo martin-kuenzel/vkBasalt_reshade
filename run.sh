@@ -9,6 +9,7 @@ PARSER="$SCRIPT_DIR/lib/parse_uniforms.awk"
 BUILD_DIR="$SCRIPT_DIR/build"
 SHADERS_DIR="$BUILD_DIR/shaders"
 CONF_FILE="$BUILD_DIR/vkBasalt.conf"
+SOURCES_LOG="$BUILD_DIR/sources.log"
 STAGING="" # temporary directory inside BUILD_DIR, set by main
 
 # Filled by read_sources; the three arrays share their indices.
@@ -152,9 +153,10 @@ merge_files() {
 	done
 }
 
-# Prints the keys which are active in the head file, read like vkBasalt does it:
-# "#" starts a comment and blanks are dropped, both only outside of quotes.
-head_keys() {
+# Prints the active settings of the head file, the key and the value each on a
+# line of its own. Read like vkBasalt does it: "#" starts a comment and blanks
+# are dropped, both only outside of quotes.
+head_settings() {
 	[[ -e $HEAD_FILE ]] || return 0
 	awk '{
 		key = value = ""; quoted = equals = 0
@@ -168,8 +170,7 @@ head_keys() {
 			}
 			if (equals) value = value c; else key = key c
 		}
-		# Only identifiers can clash with a shader parameter.
-		if (value != "" && key ~ /^[A-Za-z_][A-Za-z0-9_]*$/) print key
+		if (key != "" && value != "") print key "\n" value
 	}' "$HEAD_FILE"
 }
 
@@ -184,13 +185,14 @@ is_vkbasalt_option() {
 # Prints the config for all merged effects. See the generated comment below for
 # why some of the parameters are commented out.
 print_conf() {
-	local file name key type value reason output
-	local -a effects=()
+	local file name key type value reason output enabled=""
+	local -a effects=() names=() missing=()
 	local -A params=() is_effect=() in_head=() first=() conflict=() unlisted=() seen
 
-	output="$(head_keys)"
-	while read -r key; do
-		[[ -z $key ]] || in_head[$key]=1
+	output="$(head_settings)"
+	while IFS= read -r key && IFS= read -r value; do
+		in_head[$key]=1
+		[[ $key != effects ]] || enabled="$value" # the last one wins
 	done <<<"$output"
 
 	# First pass: collect effects and parameters to find the ambiguous names.
@@ -219,6 +221,17 @@ print_conf() {
 			[[ ${first[$key]:=$type $value} == "$type $value" ]] || conflict[$key]=1
 		done <<<"$output"
 	done
+
+	# vkBasalt would only fail to load a missing effect when the game starts.
+	[[ -z $enabled ]] || IFS=: read -ra names <<<"$enabled"
+	for name in "${names[@]}"; do
+		case "$name" in
+		cas | dls | fxaa | smaa | deband | lut) continue ;; # built into vkBasalt
+		esac
+		# An empty name is no valid subscript, but vkBasalt looks it up as well.
+		[[ -n $name && -n ${is_effect[$name]:-}${in_head[$name]:-} ]] || missing+=("${name@Q}")
+	done
+	((!${#missing[@]})) || die "\"effects\" in ${HEAD_FILE##*/} contains unknown effects: ${missing[*]}"
 
 	[[ ! -e $HEAD_FILE ]] || cat -- "$HEAD_FILE"
 	cat <<-'EOF'
@@ -279,6 +292,21 @@ install_build() {
 	mv -fT -- "$STAGING/vkBasalt.conf" "$CONF_FILE"
 }
 
+# Appends the commits of the installed build to SOURCES_LOG, in the format of
+# SOURCES_FILE. Never overwrites: the last good state may be an older one.
+# Called in a condition like fetch_source. Written at once, to not leave half a
+# block behind if a commit cannot be read.
+log_sources() {
+	local i sha block
+	block="# $(date -u '+%Y-%m-%d %H:%M:%S') UTC" || return
+	((${#SOURCE_DIRS[@]} == ${#SOURCE_URLS[@]})) || block+=", incomplete: some sources could not be fetched"
+	for i in "${!SOURCE_DIRS[@]}"; do
+		sha="$(git -C "$SHADERS_DIR/${SOURCE_DIRS[i]}" rev-parse HEAD)" || return
+		block+=$'\n'"${SOURCE_URLS[i]} $sha"
+	done
+	printf '%s\n' "$block" >>"$SOURCES_LOG"
+}
+
 main() {
 	set -euo pipefail
 	export LC_ALL=C # deterministic order and ASCII-only character ranges
@@ -300,6 +328,10 @@ main() {
 	export GIT_ALLOW_PROTOCOL="${GIT_ALLOW_PROTOCOL:-https}"
 	# Never ask for credentials, neither in the terminal nor in a dialog.
 	export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true
+	# Give up on a transfer that is stalled (below 1 byte/s) for 60 seconds. A slow
+	# one goes on. Does not cover a hang while the TLS connection is being set up.
+	export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}"
+	export GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
 
 	check_requirements
 	read_sources
@@ -317,6 +349,8 @@ main() {
 	install_build
 
 	log "created $CONF_FILE"
+	# The new build is in place and usable, so this is not an error.
+	log_sources || warn "could not record the commits of this build in $SOURCES_LOG"
 	if ((${#SOURCE_DIRS[@]} < ${#SOURCE_URLS[@]})); then
 		warn "the build is incomplete, some sources could not be fetched"
 		return 3

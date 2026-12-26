@@ -19,6 +19,9 @@ The result is written to `build/`:
 
 - `build/vkBasalt.conf`: the generated config
 - `build/shaders/Merged/`: symlinks to all shaders and textures
+- `build/sources.log`: the date and the exact commit of every source, appended for each build
+
+To go back to an earlier state, replace the contents of `sources_reshade.conf` with that build's lines from `build/sources.log` and run `run.sh` again. Blocks marked as incomplete lack the sources that failed.
 
 The build is staged and only replaces the previous one when it is complete.
 
@@ -47,6 +50,7 @@ Alternatively, copy it to `~/.config/vkBasalt/vkBasalt.conf`; then `ENABLE_VKBAS
 
 - The config contains absolute paths into `build/`, so keep that directory even if you copy the config. Run `run.sh` again after moving it.
 - Every run regenerates `build/vkBasalt.conf`. Put personal defaults such as `effects` into `vkBasalt.conf.default.head`, or work on a copy.
+- If `effects` in `vkBasalt.conf.default.head` names an effect that does not exist, e.g. because its source could not be fetched, `run.sh` stops with exit code 1 and keeps the previous build.
 - A key set in `vkBasalt.conf.default.head` takes precedence: shader parameters of the same name are commented out in the generated part.
 - vkBasalt does not support every ReShade shader, see its [FAQ](https://github.com/DadSchoorse/vkBasalt#does-every-reshade-shader-work).
 
@@ -71,6 +75,8 @@ vkBasalt has a single global namespace for config keys ([background](https://git
 
 - Parameters whose name collides with an effect, that have different defaults in several shaders, or that are a vector or computed in another shader, are written commented out. Uncommenting one sets it for every shader that has a parameter with that name.
 - Vector parameters (`float2`, `float3`, `float4`) are left out, because vkBasalt would set all components to the same value. The shaders use their built-in defaults instead.
+
+The config parsing in `run.sh` follows vkBasalt's [`src/config.cpp`](https://github.com/DadSchoorse/vkBasalt/blob/master/src/config.cpp) (checked against the `master` branch in December 2026).
 
 ## Security
 
@@ -97,8 +103,8 @@ CI runs both on pull requests and on pushes to `develop` and `main`.
 
 Deliberately left as they are for now:
 
-- **Shader sources are not pinned.** `sources_reshade.conf` follows the latest upstream versions, so updates arrive without maintenance. The price is that builds are not reproducible and new upstream code is used unreviewed. To change this, add a commit SHA to each source (see [Configuring sources](#configuring-sources)).
-- **`main` has no branch protection.** CI reports failures but does not block merges. To change this, require the `test` status check for `main` in the GitHub repository settings.
+- **Shader sources are not pinned.** `sources_reshade.conf` follows the latest upstream versions, so updates arrive without maintenance. The price is that builds are not reproducible and new upstream code is used unreviewed. `build/sources.log` records the commits of each build, so you can return to one that worked (see [Usage](#usage)). To change this, add a commit SHA to each source (see [Configuring sources](#configuring-sources)).
+- **CI does not block merges into `main`.** A ruleset requires pull requests and forbids deletion and force pushes, but no status check is required. To change this, require the `test` check in the ruleset.
 
 ## License
 
