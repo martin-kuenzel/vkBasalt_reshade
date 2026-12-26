@@ -340,6 +340,46 @@ assert_old_build() {
 	[ "$(grep -c '^effects' "$CONF")" -eq 1 ]
 }
 
+@test "the old build survives if effects names a missing effect" {
+	old_build
+	add_file good 'Shaders/a=b.fx'
+	head="$PROJECT/vkBasalt.conf.default.head"
+	# Neither a parameter, a pattern, another case nor a skipped file is an effect.
+	echo 'effects = "cas:Gone:Old:Foo:*:old::a=b:My Effect"' >"$head"
+	build
+	[ "$status" -eq 1 ]
+	[[ $stderr == *"unknown effects: 'Gone' 'Foo' '*' 'old' '' 'a=b' 'My Effect'" ]]
+	assert_old_build
+
+	# The source of the effect fails.
+	echo 'effects = New' >"$head"
+	sources https://example.test/good https://example.test/missing
+	build
+	[ "$status" -eq 1 ]
+	[[ $stderr == *"could not fetch"*"unknown effects: 'New'" ]]
+	assert_old_build
+}
+
+@test "effects may name built-in, found and self-defined effects" {
+	add_file repo 'Shaders/My Effect.fx'
+	add_file repo Shaders/A.fx
+	sources https://example.test/repo
+	for effects in '"cas:dls:fxaa:smaa:deband:lut:My Effect:A:mine:Own [1]:"' 'c a s : A # :Gone' ''; do
+		cat >"$PROJECT/vkBasalt.conf.default.head" <<-EOF
+			${effects:+effects = Gone}
+			effects = $effects
+			#effects = Gone
+			effects = # Gone
+			mine = "/path/x.fx"
+			"Own [1]" = "/path/y.fx"
+		EOF
+		build
+		echo "$effects: $stderr"
+		[ "$status" -eq 0 ]
+		[ -z "$stderr" ]
+	done
+}
+
 @test "unusable output of the parser does not get into the config" {
 	add_file repo Shaders/A.fx
 	sources https://example.test/repo

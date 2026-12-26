@@ -152,9 +152,10 @@ merge_files() {
 	done
 }
 
-# Prints the keys which are active in the head file, read like vkBasalt does it:
-# "#" starts a comment and blanks are dropped, both only outside of quotes.
-head_keys() {
+# Prints the active settings of the head file, the key and the value each on a
+# line of its own. Read like vkBasalt does it: "#" starts a comment and blanks
+# are dropped, both only outside of quotes.
+head_settings() {
 	[[ -e $HEAD_FILE ]] || return 0
 	awk '{
 		key = value = ""; quoted = equals = 0
@@ -168,8 +169,7 @@ head_keys() {
 			}
 			if (equals) value = value c; else key = key c
 		}
-		# Only identifiers can clash with a shader parameter.
-		if (value != "" && key ~ /^[A-Za-z_][A-Za-z0-9_]*$/) print key
+		if (key != "" && value != "") print key "\n" value
 	}' "$HEAD_FILE"
 }
 
@@ -184,13 +184,14 @@ is_vkbasalt_option() {
 # Prints the config for all merged effects. See the generated comment below for
 # why some of the parameters are commented out.
 print_conf() {
-	local file name key type value reason output
-	local -a effects=()
+	local file name key type value reason output enabled=""
+	local -a effects=() names=() missing=()
 	local -A params=() is_effect=() in_head=() first=() conflict=() unlisted=() seen
 
-	output="$(head_keys)"
-	while read -r key; do
-		[[ -z $key ]] || in_head[$key]=1
+	output="$(head_settings)"
+	while IFS= read -r key && IFS= read -r value; do
+		in_head[$key]=1
+		[[ $key != effects ]] || enabled="$value" # the last one wins
 	done <<<"$output"
 
 	# First pass: collect effects and parameters to find the ambiguous names.
@@ -219,6 +220,17 @@ print_conf() {
 			[[ ${first[$key]:=$type $value} == "$type $value" ]] || conflict[$key]=1
 		done <<<"$output"
 	done
+
+	# vkBasalt would only fail to load a missing effect when the game starts.
+	[[ -z $enabled ]] || IFS=: read -ra names <<<"$enabled"
+	for name in "${names[@]}"; do
+		case "$name" in
+		cas | dls | fxaa | smaa | deband | lut) continue ;; # built into vkBasalt
+		esac
+		# An empty name is no valid subscript, but vkBasalt looks it up as well.
+		[[ -n $name && -n ${is_effect[$name]:-}${in_head[$name]:-} ]] || missing+=("${name@Q}")
+	done
+	((!${#missing[@]})) || die "\"effects\" in ${HEAD_FILE##*/} contains unknown effects: ${missing[*]}"
 
 	[[ ! -e $HEAD_FILE ]] || cat -- "$HEAD_FILE"
 	cat <<-'EOF'

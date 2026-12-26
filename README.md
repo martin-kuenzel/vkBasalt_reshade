@@ -47,6 +47,7 @@ Alternatively, copy it to `~/.config/vkBasalt/vkBasalt.conf`; then `ENABLE_VKBAS
 
 - The config contains absolute paths into `build/`, so keep that directory even if you copy the config. Run `run.sh` again after moving it.
 - Every run regenerates `build/vkBasalt.conf`. Put personal defaults such as `effects` into `vkBasalt.conf.default.head`, or work on a copy.
+- If `effects` in `vkBasalt.conf.default.head` names an effect that does not exist, e.g. because its source could not be fetched, `run.sh` stops with exit code 1 and keeps the previous build.
 - A key set in `vkBasalt.conf.default.head` takes precedence: shader parameters of the same name are commented out in the generated part.
 - vkBasalt does not support every ReShade shader, see its [FAQ](https://github.com/DadSchoorse/vkBasalt#does-every-reshade-shader-work).
 
