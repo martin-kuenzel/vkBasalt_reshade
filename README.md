@@ -1,13 +1,13 @@
 # vkBasalt_reshade
 
-`run.sh` downloads the ReShade shader repositories listed in `sources_reshade.conf`, merges them into one directory and generates a matching `vkBasalt.conf` for [vkBasalt](https://github.com/DadSchoorse/vkBasalt).
+`run.sh` downloads the ReShade shader repositories listed in `sources_reshade.conf`, merges them into one directory and generates a matching `vkBasalt.conf` for [vkBasalt](https://github.com/martin-kuenzel/vkBasalt).
 
 The config starts with the contents of `vkBasalt.conf.default.head`, followed by an entry for every shader found and its parameters with their default values.
 
 ## Requirements
 
 - bash, git, awk, GNU coreutils and findutils
-- vkBasalt, to use the result
+- [martin-kuenzel/vkBasalt](https://github.com/martin-kuenzel/vkBasalt), a fork of [DadSchoorse/vkBasalt](https://github.com/DadSchoorse/vkBasalt), to use the result. Build it from source as described in its [README](https://github.com/martin-kuenzel/vkBasalt#building-from-source).
 
 ## Usage
 
@@ -48,7 +48,7 @@ Alternatively, copy it to `~/.config/vkBasalt/vkBasalt.conf`; then `ENABLE_VKBAS
 - The config contains absolute paths into `build/`, so keep that directory even if you copy the config. Run `run.sh` again after moving it.
 - Every run regenerates `build/vkBasalt.conf`. Put personal defaults such as `effects` into `vkBasalt.conf.default.head`, or work on a copy.
 - A key set in `vkBasalt.conf.default.head` takes precedence: shader parameters of the same name are commented out in the generated part.
-- vkBasalt does not support every ReShade shader, see its [FAQ](https://github.com/DadSchoorse/vkBasalt#does-every-reshade-shader-work).
+- vkBasalt does not support every ReShade shader, see its [FAQ](https://github.com/martin-kuenzel/vkBasalt#does-every-reshade-shader-work).
 
 ## Configuring sources
 
